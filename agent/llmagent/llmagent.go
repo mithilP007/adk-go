@@ -52,6 +52,11 @@ func New(cfg Config) (agent.Agent, error) {
 		afterToolCallbacks = append(afterToolCallbacks, llminternal.AfterToolCallback(c))
 	}
 
+	
+ // Validate that all tools have struct input types
+ if err := validateToolInputTypes(cfg.Tools); err != nil {
+  return nil, fmt.Errorf("tool input validation failed: %w", err)
+ }
 	a := &llmAgent{
 		beforeModelCallbacks: beforeModelCallbacks,
 		model:                cfg.Model,
@@ -393,3 +398,28 @@ func (a *llmAgent) maybeSaveOutputToState(event *session.Event) {
 // placeholders into the instruction. You can use
 // util/instructionutil.InjectSessionState() helper if this functionality is needed.
 type InstructionProvider func(ctx agent.ReadonlyContext) (string, error)
+
+// validateToolInputTypes validates that all tools have struct-typed input parameters.
+// This is required because llmagent uses map[string]any for function arguments,
+// which can only be properly used with struct types.
+func validateToolInputTypes(tools []tool.Tool) error {
+	if len(tools) == 0 {
+		return nil
+	}
+	
+	for _, t := range tools {
+		decl := t.Declaration()
+		if decl == nil || decl.ParametersJsonSchema == nil {
+			// Tools without schema are acceptable
+			continue
+		}
+		
+		paramSchema := decl.ParametersJsonSchema
+		// Check if the schema type is not an object (struct)
+		if paramSchema.Type != nil && *paramSchema.Type != "object" {
+			return fmt.Errorf("tool %q has non-struct input parameter (type: %s), which is incompatible with llmagent. Tool inputs must be struct types", t.Name(), *paramSchema.Type)
+		}
+	}
+	
+	return nil
+}
